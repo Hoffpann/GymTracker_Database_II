@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GymTracker</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+  main { max-width: 480px; margin: 0 auto; padding: 20px; }
+  input, select, button { font-size: 18px; padding: 12px; border-radius: 10px; border: 0; width: 100%; box-sizing: border-box; }
+  input, select { background: #1e293b; color: #e2e8f0; margin-bottom: 10px; }
+  button { background: #22c55e; color: #052e16; font-weight: 700; margin-top: 6px; }
+  button:disabled { opacity: .5; }
+  button.sec { background: #334155; color: #e2e8f0; font-weight: 400; font-size: 14px; padding: 8px; }
+  label { display: block; font-size: 14px; color: #94a3b8; margin: 6px 0 4px; }
+  h2 { margin-top: 28px; }
+  .aviso { background: #1e293b; border-radius: 12px; padding: 12px; margin-top: 10px; }
+  .aviso small { color: #94a3b8; display: block; margin-top: 4px; }
+  .nuevo { animation: flash 2s; }
+  @keyframes flash { from { background: #16a34a; } to { background: #1e293b; } }
+  #estado { font-size: 12px; color: #94a3b8; margin-top: 16px; }
+  #error, #msg { color: #fbbf24; }
+</style>
+</head>
+<body>
+<main>
+  <section id="login">
+    <h1>🏋️ GymTracker</h1>
+    <p>Elige el nombre de tu personaje:</p>
+    <input id="nombre" list="lista" placeholder="Tu nombre" autocomplete="off">
+    <datalist id="lista"></datalist>
+    <button onclick="entrar()">Entrar</button>
+    <p id="error"></p>
+  </section>
+
+  <section id="app" hidden>
+    <h1 id="titulo"></h1>
+    <button class="sec" onclick="salir()">Cambiar de personaje</button>
+
+    <h2>Registrar entreno</h2>
+    <label>Tipo de entreno</label>
+    <select id="tipo" onchange="cargarEjercicios()"></select>
+    <label>Ejercicio</label>
+    <select id="ejercicio"></select>
+    <label>Series</label>
+    <select id="series"></select>
+    <label>Repeticiones</label>
+    <select id="reps"></select>
+    <label>Peso (kg)</label>
+    <select id="kg"></select>
+    <button id="guardar" onclick="guardar()">Guardar entreno</button>
+    <p id="msg"></p>
+
+    <h2>Avisos</h2>
+    <div id="avisos"></div>
+    <div id="estado"></div>
+  </section>
+</main>
+
+<script>
+let usuario = null;
+let vistos = new Set();
+let primera = true;
+let timer = null;
+
+const val = id => document.getElementById(id).value;
+
+function rango(min, max, paso) {
+  const r = [];
+  for (let x = min; x <= max + 1e-9; x += paso) r.push(x);
+  return r;
+}
+
+// Rellena una lista desplegable. items = [[valor, texto], ...]
+function rellenar(id, items) {
+  const s = document.getElementById(id);
+  s.innerHTML = '';
+  for (const [v, t] of items) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = t;
+    s.appendChild(o);
+  }
+}
+
+async function cargarSocios() {
+  const nombres = await (await fetch('/api/socios')).json();
+  const lista = document.getElementById('lista');
+  lista.innerHTML = '';
+  for (const n of nombres) {
+    const o = document.createElement('option');
+    o.value = n;
+    lista.appendChild(o);
+  }
+}
+
+async function cargarEjercicios() {
+  const lista = await (await fetch('/api/ejercicios?tipo=' + encodeURIComponent(val('tipo')))).json();
+  rellenar('ejercicio', lista.map(e => [e.id, e.name]));
+}
+
+async function prepararFormulario() {
+  const tipos = await (await fetch('/api/tipos')).json();
+  rellenar('tipo', tipos.map(t => [t, t]));
+  rellenar('series', rango(1, 5, 1).map(n => [n, n]));
+  rellenar('reps', rango(1, 20, 1).map(n => [n, n]));
+  rellenar('kg', rango(2.5, 150, 2.5).map(n => [n, n + ' kg']));
+  document.getElementById('series').value = 3;
+  document.getElementById('reps').value = 8;
+  document.getElementById('kg').value = 20;
+  await cargarEjercicios();
+}
+
+async function entrar(nombre) {
+  nombre = nombre || val('nombre').trim();
+  const r = await fetch('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: nombre })
+  });
+  if (!r.ok) {
+    document.getElementById('error').textContent = 'No encuentro ese nombre. Elígelo de la lista.';
+    localStorage.removeItem('gym_nombre');
+    return;
+  }
+  usuario = await r.json();
+  localStorage.setItem('gym_nombre', usuario.name);
+  document.getElementById('login').hidden = true;
+  document.getElementById('app').hidden = false;
+  document.getElementById('titulo').textContent = '🏋️ ' + usuario.name;
+  await prepararFormulario();
+  consultar();
+  timer = setInterval(consultar, 3000);
+}
+
+function salir() {
+  clearInterval(timer);
+  localStorage.removeItem('gym_nombre');
+  location.reload();
+}
+
+async function guardar() {
+  const btn = document.getElementById('guardar');
+  const msg = document.getElementById('msg');
+  btn.disabled = true;          // evita pulsar dos veces seguidas
+  try {
+    const r = await fetch('/api/entreno', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: usuario.id, tipo: val('tipo'), exercise_id: val('ejercicio'),
+        series: val('series'), reps: val('reps'), kg: val('kg')
+      })
+    });
+    const d = await r.json();
+    msg.textContent = r.ok ? '✅ Entreno guardado' : '⚠️ ' + (d.error || 'Error');
+    if (r.ok) consultar();
+  } catch (e) {
+    msg.textContent = '⚠️ No se pudo guardar. Inténtalo otra vez.';
+  }
+  setTimeout(() => { btn.disabled = false; }, 5000);
+}
+
+async function consultar() {
+  const estado = document.getElementById('estado');
+  try {
+    const r = await fetch('/api/notificaciones?user_id=' + usuario.id);
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    estado.textContent = 'Base de datos · PRIMARY: ' + (d.primary || 'eligiendo...');
+    pintar(d.avisos);
+  } catch (e) {
+    estado.textContent = 'Reconectando con la base de datos...';
+  }
+}
+
+function pintar(avisos) {
+  const cont = document.getElementById('avisos');
+  cont.innerHTML = '';
+  if (!avisos.length) {
+    cont.textContent = 'Todavía no hay avisos. Registra un entreno.';
+  }
+  for (const a of avisos) {
+    const div = document.createElement('div');
+    div.className = 'aviso';
+    if (!primera && !vistos.has(a.id)) {
+      div.classList.add('nuevo');
+      if (navigator.vibrate) navigator.vibrate(200);
+    }
+    div.textContent = a.mensaje;
+    const hora = document.createElement('small');
+    hora.textContent = new Date(a.date).toLocaleTimeString();
+    div.appendChild(hora);
+    cont.appendChild(div);
+    vistos.add(a.id);
+  }
+  primera = false;
+}
+
+cargarSocios();
+const guardado = localStorage.getItem('gym_nombre');
+if (guardado) entrar(guardado);
+</script>
+</body>
+</html>
