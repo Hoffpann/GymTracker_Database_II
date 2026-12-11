@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,54 +14,69 @@
   button.sec { background: #334155; color: #e2e8f0; font-weight: 400; font-size: 14px; padding: 8px; }
   label { display: block; font-size: 14px; color: #94a3b8; margin: 6px 0 4px; }
   h2 { margin-top: 28px; }
-  .aviso { background: #1e293b; border-radius: 12px; padding: 12px; margin-top: 10px; }
-  .aviso small { color: #94a3b8; display: block; margin-top: 4px; }
-  .nuevo { animation: flash 2s; }
-  @keyframes flash { from { background: #16a34a; } to { background: #1e293b; } }
   #estado { font-size: 12px; color: #94a3b8; margin-top: 16px; }
   #error, #msg { color: #fbbf24; }
+  .card { background: #1e293b; border-radius: 12px; padding: 12px; margin-top: 10px; }
+  .card h3 { margin: 0 0 8px; font-size: 15px; color: #94a3b8; font-weight: 600; }
+  .fila { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; font-size: 15px; }
+  .fila span:last-child { color: #94a3b8; }
+  .pista { flex: 0 0 100%; background: #334155; border-radius: 4px; height: 6px; }
+  .barra { height: 100%; background: #22c55e; border-radius: 4px; }
 </style>
 </head>
 <body>
 <main>
   <section id="login">
     <h1>🏋️ GymTracker</h1>
-    <p>Elige el nombre de tu personaje:</p>
-    <input id="nombre" list="lista" placeholder="Tu nombre" autocomplete="off">
+    <p>Choose your character's name:</p>
+    <input id="nombre" list="lista" placeholder="Your name" autocomplete="off">
     <datalist id="lista"></datalist>
-    <button onclick="entrar()">Entrar</button>
+    <button onclick="entrar()">Enter</button>
     <p id="error"></p>
   </section>
 
   <section id="app" hidden>
     <h1 id="titulo"></h1>
-    <button class="sec" onclick="salir()">Cambiar de personaje</button>
+    <button class="sec" onclick="salir()">Switch character</button>
 
-    <h2>Registrar entreno</h2>
-    <label>Tipo de entreno</label>
+    <h2>Log a workout</h2>
+    <label>Workout type</label>
     <select id="tipo" onchange="cargarEjercicios()"></select>
-    <label>Ejercicio</label>
+    <label>Exercise</label>
     <select id="ejercicio"></select>
-    <label>Series</label>
+    <label>Sets</label>
     <select id="series"></select>
-    <label>Repeticiones</label>
+    <label>Reps</label>
     <select id="reps"></select>
-    <label>Peso (kg)</label>
+    <label>Weight (kg)</label>
     <select id="kg"></select>
-    <button id="guardar" onclick="guardar()">Guardar entreno</button>
+    <button id="guardar" onclick="guardar()">Save workout</button>
     <p id="msg"></p>
 
-    <h2>Avisos</h2>
-    <div id="avisos"></div>
+    <h2>Your stats</h2>
+    <div id="stats"></div>
+
     <div id="estado"></div>
   </section>
 </main>
 
 <script>
 let usuario = null;
-let vistos = new Set();
-let primera = true;
 let timer = null;
+
+// El servidor usa estos nombres (en español); aquí solo cambia lo que se ve en pantalla
+const NOMBRES_TIPO = {
+  empuje: 'Push', tiron: 'Pull', pierna: 'Legs', torso: 'Upper body',
+  brazos: 'Arms', fullbody: 'Full body', core: 'Core', cardio: 'Cardio',
+  hiit: 'HIIT', estiramiento: 'Stretching'
+};
+
+const ERRORES = {
+  400: 'Invalid data',
+  404: 'Not found',
+  429: 'Please wait a few seconds',
+  503: 'Database reconnecting, try again'
+};
 
 const val = id => document.getElementById(id).value;
 
@@ -101,7 +116,7 @@ async function cargarEjercicios() {
 
 async function prepararFormulario() {
   const tipos = await (await fetch('/api/tipos')).json();
-  rellenar('tipo', tipos.map(t => [t, t]));
+  rellenar('tipo', tipos.map(t => [t, NOMBRES_TIPO[t] || t]));
   rellenar('series', rango(1, 5, 1).map(n => [n, n]));
   rellenar('reps', rango(1, 20, 1).map(n => [n, n]));
   rellenar('kg', rango(2.5, 150, 2.5).map(n => [n, n + ' kg']));
@@ -119,7 +134,7 @@ async function entrar(nombre) {
     body: JSON.stringify({ name: nombre })
   });
   if (!r.ok) {
-    document.getElementById('error').textContent = 'No encuentro ese nombre. Elígelo de la lista.';
+    document.getElementById('error').textContent = 'Name not found. Pick it from the list.';
     localStorage.removeItem('gym_nombre');
     return;
   }
@@ -129,6 +144,7 @@ async function entrar(nombre) {
   document.getElementById('app').hidden = false;
   document.getElementById('titulo').textContent = '🏋️ ' + usuario.name;
   await prepararFormulario();
+  cargarStats();
   consultar();
   timer = setInterval(consultar, 3000);
 }
@@ -152,49 +168,97 @@ async function guardar() {
         series: val('series'), reps: val('reps'), kg: val('kg')
       })
     });
-    const d = await r.json();
-    msg.textContent = r.ok ? '✅ Entreno guardado' : '⚠️ ' + (d.error || 'Error');
-    if (r.ok) consultar();
+    msg.textContent = r.ok ? '✅ Workout saved' : '⚠️ ' + (ERRORES[r.status] || 'Error');
+    if (r.ok) cargarStats();
   } catch (e) {
-    msg.textContent = '⚠️ No se pudo guardar. Inténtalo otra vez.';
+    msg.textContent = '⚠️ Could not save. Try again.';
   }
-  setTimeout(() => { btn.disabled = false; }, 5000);
+  setTimeout(() => { btn.disabled = false; }, 15000);
 }
 
+// Esta consulta sigue activa aunque no se vean avisos: así el servidor
+// sabe que este socio está conectado (lo usa simulador.py --conectados)
 async function consultar() {
   const estado = document.getElementById('estado');
   try {
     const r = await fetch('/api/notificaciones?user_id=' + usuario.id);
     if (!r.ok) throw new Error();
     const d = await r.json();
-    estado.textContent = 'Base de datos · PRIMARY: ' + (d.primary || 'eligiendo...');
-    pintar(d.avisos);
+    estado.textContent = 'Database · PRIMARY: ' + (d.primary || 'electing...');
   } catch (e) {
-    estado.textContent = 'Reconectando con la base de datos...';
+    estado.textContent = 'Reconnecting to the database...';
   }
 }
 
-function pintar(avisos) {
-  const cont = document.getElementById('avisos');
-  cont.innerHTML = '';
-  if (!avisos.length) {
-    cont.textContent = 'Todavía no hay avisos. Registra un entreno.';
+// ---------- Estadísticas del personaje ----------
+function fila(izq, der, pct) {
+  const d = document.createElement('div');
+  d.className = 'fila';
+  const a = document.createElement('span');
+  a.textContent = izq;
+  const b = document.createElement('span');
+  b.textContent = der;
+  d.appendChild(a);
+  d.appendChild(b);
+  if (pct !== undefined) {
+    const pista = document.createElement('div');
+    pista.className = 'pista';
+    const barra = document.createElement('div');
+    barra.className = 'barra';
+    barra.style.width = pct + '%';
+    pista.appendChild(barra);
+    d.appendChild(pista);
   }
-  for (const a of avisos) {
-    const div = document.createElement('div');
-    div.className = 'aviso';
-    if (!primera && !vistos.has(a.id)) {
-      div.classList.add('nuevo');
-      if (navigator.vibrate) navigator.vibrate(200);
+  return d;
+}
+
+function tarjeta(titulo, filas) {
+  const c = document.createElement('div');
+  c.className = 'card';
+  const h = document.createElement('h3');
+  h.textContent = titulo;
+  c.appendChild(h);
+  filas.forEach(f => c.appendChild(f));
+  return c;
+}
+
+async function cargarStats() {
+  const cont = document.getElementById('stats');
+  try {
+    const r = await fetch('/api/stats?user_id=' + usuario.id);
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    cont.innerHTML = '';
+    if (!d.workouts) {
+      cont.textContent = 'No workouts yet.';
+      return;
     }
-    div.textContent = a.mensaje;
-    const hora = document.createElement('small');
-    hora.textContent = new Date(a.date).toLocaleTimeString();
-    div.appendChild(hora);
-    cont.appendChild(div);
-    vistos.add(a.id);
+
+    const resumen = [
+      fila('Workouts', d.workouts),
+      fila('Total lifted', d.kg.toLocaleString('en-US') + ' kg')
+    ];
+    if (d.minutes) resumen.push(fila('Average duration', d.minutes + ' min'));
+    cont.appendChild(tarjeta('Overview', resumen));
+
+    if (d.weights.length) {
+      cont.appendChild(tarjeta('Typical weights',
+        d.weights.map(w => fila(w.name, w.avg_kg + ' kg × ' + w.avg_reps + ' reps'))));
+    }
+
+    if (d.weeks.length) {
+      const max = Math.max(...d.weeks.map(w => w.kg), 1);
+      cont.appendChild(tarjeta('Weekly volume (last 8 weeks)',
+        d.weeks.map(w => fila('Week of ' + w.week, w.kg.toLocaleString('en-US') + ' kg',
+                              Math.round(w.kg / max * 100)))));
+    }
+
+    const maxN = Math.max(...d.types.map(t => t.n), 1);
+    cont.appendChild(tarjeta('Workout types',
+      d.types.map(t => fila(NOMBRES_TIPO[t.type] || t.type, t.n, Math.round(t.n / maxN * 100)))));
+  } catch (e) {
+    cont.textContent = 'Stats unavailable right now.';
   }
-  primera = false;
 }
 
 cargarSocios();

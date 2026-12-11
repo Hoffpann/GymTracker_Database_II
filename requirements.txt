@@ -1,0 +1,4 @@
+pymongo
+flask
+# Optional: only to generate the QR code for the demo
+# qrcode[pil]

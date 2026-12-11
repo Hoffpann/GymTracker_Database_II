@@ -140,6 +140,100 @@ def guardar_entreno():
     })
     return jsonify(ok=True)
 
+@app.route("/proyector")
+def proyector():
+    return send_from_directory("static", "proyector.html")
+
+
+@app.route("/api/feed")
+def feed():
+    # Últimos 8 avisos de TODOS los socios (los crea el notificador)
+    avisos = list(db.notifications.find({"tipo": "entreno"}).sort("date", -1).limit(8))
+    ids = [a["workout_id"] for a in avisos]
+    entrenos = {w["_id"]: w for w in db.workouts.find({"_id": {"$in": ids}})}
+
+    items = []
+    for a in avisos:
+        w = entrenos.get(a["workout_id"])
+        if not w:
+            continue
+        ej = w["exercises"][0] if w["exercises"] else {}
+        series = ej.get("sets") or []
+        detalle = f"{len(series)} sets of {series[0]['reps']} x {series[0]['kg']:g} kg" if series else ""
+        items.append({
+            "id": str(a["_id"]),
+            "nombre": w["user_name"],
+            "tipo": w["type"],
+            "ejercicio": ej.get("name", ""),
+            "detalle": detalle,
+            "total_kg": w.get("total_kg", 0),
+            "origen": "web" if w.get("manual") else "simulador",
+            "date": w["date"].isoformat() + "Z",
+        })
+
+    primario = client.primary
+    return jsonify(primary=f"{primario[0]}:{primario[1]}" if primario else None, items=items)
+
+@app.route("/api/stats")
+def stats():
+    try:
+        uid = ObjectId(request.args.get("user_id", ""))
+    except InvalidId:
+        return jsonify(error="invalid user_id"), 400
+
+    # 1. Resumen general
+    r = list(db.workouts.aggregate([
+        {"$match": {"user_id": uid}},
+        {"$group": {"_id": None,
+                    "workouts": {"$sum": 1},
+                    "kg": {"$sum": "$total_kg"},
+                    "minutes": {"$avg": "$duration_min"}}},
+    ]))
+    resumen = r[0] if r else {"workouts": 0, "kg": 0, "minutes": None}
+
+    # 2. Pesos habituales: media de kg y reps por ejercicio, los 6 más usados
+    pesos = list(db.workouts.aggregate([
+        {"$match": {"user_id": uid}},
+        {"$unwind": "$exercises"},
+        {"$unwind": "$exercises.sets"},
+        {"$match": {"exercises.sets.kg": {"$gt": 0}}},
+        {"$group": {"_id": "$exercises.name",
+                    "avg_kg": {"$avg": "$exercises.sets.kg"},
+                    "avg_reps": {"$avg": "$exercises.sets.reps"},
+                    "sets": {"$sum": 1}}},
+        {"$sort": {"sets": -1}},
+        {"$limit": 6},
+    ]))
+
+    # 3. Volumen semanal de las últimas 8 semanas
+    desde = datetime.now(timezone.utc) - timedelta(weeks=8)
+    semanas = list(db.workouts.aggregate([
+        {"$match": {"user_id": uid, "date": {"$gte": desde}}},
+        {"$group": {"_id": {"$dateTrunc": {"date": "$date", "unit": "week",
+                                           "startOfWeek": "monday"}},
+                    "kg": {"$sum": "$total_kg"},
+                    "workouts": {"$sum": 1}}},
+        {"$sort": {"_id": 1}},
+    ]))
+
+    # 4. Reparto por tipo de entreno
+    tipos = list(db.workouts.aggregate([
+        {"$match": {"user_id": uid}},
+        {"$group": {"_id": "$type", "n": {"$sum": 1}}},
+        {"$sort": {"n": -1}},
+    ]))
+
+    return jsonify(
+        workouts=resumen["workouts"],
+        kg=round(resumen["kg"]),
+        minutes=round(resumen["minutes"]) if resumen["minutes"] else None,
+        weights=[{"name": p["_id"], "avg_kg": round(p["avg_kg"], 1),
+                  "avg_reps": round(p["avg_reps"], 1), "sets": p["sets"]} for p in pesos],
+        weeks=[{"week": s["_id"].strftime("%d/%m"), "kg": round(s["kg"]),
+                "workouts": s["workouts"]} for s in semanas],
+        types=[{"type": t["_id"], "n": t["n"]} for t in tipos],
+    )
+
 
 if __name__ == "__main__":
     # 0.0.0.0 = accesible desde otros dispositivos de la red.

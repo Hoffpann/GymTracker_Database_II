@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GymTracker · Live</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+  main { max-width: 1000px; margin: 0 auto; padding: 32px; }
+  h1 { font-size: 40px; margin: 0 0 24px; }
+  .item { background: #1e293b; border-radius: 16px; padding: 20px 24px; margin-bottom: 14px; }
+  .quien { font-size: 34px; font-weight: 700; }
+  .que { font-size: 26px; margin-top: 6px; color: #cbd5e1; }
+  .item small { display: block; margin-top: 8px; font-size: 18px; color: #94a3b8; }
+  .nuevo { animation: flash 3s; }
+  @keyframes flash { from { background: #16a34a; transform: scale(1.02); } to { background: #1e293b; transform: scale(1); } }
+  .vacio { font-size: 28px; color: #94a3b8; }
+  #estado { margin-top: 24px; font-size: 16px; color: #64748b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🏋️ Live workouts</h1>
+  <div id="lista"></div>
+  <div id="estado"></div>
+</main>
+
+<script>
+let vistos = new Set();
+let primera = true;
+
+const NOMBRES_TIPO = {
+  empuje: 'push', tiron: 'pull', pierna: 'legs', torso: 'upper body',
+  brazos: 'arms', fullbody: 'full body', core: 'core', cardio: 'cardio',
+  hiit: 'HIIT', estiramiento: 'stretching'
+};
+
+function fila(clase, texto) {
+  const d = document.createElement('div');
+  d.className = clase;
+  d.textContent = texto;
+  return d;
+}
+
+function pintar(items) {
+  const cont = document.getElementById('lista');
+  cont.innerHTML = '';
+  if (!items.length) {
+    cont.appendChild(fila('vacio', 'Waiting for workouts...'));
+    return;
+  }
+  for (const i of items) {
+    const div = document.createElement('div');
+    div.className = 'item';
+    if (!primera && !vistos.has(i.id)) div.classList.add('nuevo');
+
+    const tipo = NOMBRES_TIPO[i.tipo] || i.tipo;
+    div.appendChild(fila('quien', i.nombre + ' logged a ' + tipo + ' workout'));
+    let que = i.ejercicio;
+    if (i.detalle) que += ' · ' + i.detalle;
+    div.appendChild(fila('que', que));
+
+    const origen = i.origen === 'web' ? '📱 from the web' : '🤖 simulator';
+    const hora = new Date(i.date).toLocaleTimeString();
+    const total = i.total_kg > 0 ? ' · ' + Math.round(i.total_kg).toLocaleString('en-US') + ' kg total' : '';
+    const small = document.createElement('small');
+    small.textContent = hora + ' · ' + origen + total;
+    div.appendChild(small);
+
+    cont.appendChild(div);
+    vistos.add(i.id);
+  }
+  primera = false;
+}
+
+async function cargar() {
+  const estado = document.getElementById('estado');
+  try {
+    const r = await fetch('/api/feed');
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    estado.textContent = 'Database · PRIMARY: ' + (d.primary || 'electing...');
+    pintar(d.items);
+  } catch (e) {
+    estado.textContent = 'Reconnecting to the database...';
+  }
+}
+
+cargar();
+setInterval(cargar, 1000);
+</script>
+</body>
+</html>
