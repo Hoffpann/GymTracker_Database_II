@@ -2,7 +2,7 @@ import time
 from bson import json_util
 from confluent_kafka import Producer
 from pymongo import MongoClient
-from pymongo.errors import PyMongoError
+from pymongo.errors import OperationFailure, PyMongoError
 
 # 1. CONEXIONES
 # MongoDB: las 3 copias. w=majority: un dato cuenta como guardado cuando lo tienen 2 de 3
@@ -26,9 +26,19 @@ def confirmado(error, mensaje):
         print(f"   ✅ Publicado en '{mensaje.topic()}' · partición {mensaje.partition()} · offset {mensaje.offset()}")
 
 
-# 3. BUCLE PRINCIPAL: MongoDB avisa (change stream) -> lo publicamos en Kafka
-print("Notificador escuchando entrenos nuevos... (Ctrl+C para parar)")
-token = None
+# 3. POR DÓNDE NOS QUEDAMOS
+# El resume_token marca el último entreno publicado. Lo guardamos en MongoDB para que,
+# si el notificador se cierra, al volver publique también los entrenos que llegaron mientras estaba parado
+estado = db.estado_notificador
+guardado = estado.find_one({"_id": "change_stream"})
+token = guardado["token"] if guardado else None
+
+
+# 4. BUCLE PRINCIPAL: MongoDB avisa (change stream) -> lo publicamos en Kafka
+if token:
+    print("Notificador: retomando por donde se quedó... (Ctrl+C para parar)")
+else:
+    print("Notificador escuchando entrenos nuevos... (Ctrl+C para parar)")
 try:
     while True:
         try:
@@ -46,6 +56,12 @@ try:
                     productor.flush()                      # espera a que Kafka confirme que lo tiene
 
                     token = stream.resume_token            # por dónde vamos, por si hay que reconectar
+                    estado.update_one({"_id": "change_stream"},  # y lo apuntamos en MongoDB
+                                      {"$set": {"token": token}}, upsert=True)
+        except OperationFailure:
+            # El punto guardado es demasiado antiguo y MongoDB ya no lo tiene: empezamos desde ahora
+            print("No se puede retomar desde el punto guardado. Empezando desde ahora...")
+            token = None
         except PyMongoError:
             print("Conexión con MongoDB perdida (¿elección de nuevo PRIMARY?). Reintentando...")
             time.sleep(1)
