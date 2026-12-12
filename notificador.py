@@ -10,7 +10,10 @@ client = MongoClient("mongodb://mongo1:27017,mongo2:27018,mongo3:27019/?replicaS
 db = client["gymtracker"]
 
 # Kafka: el tablón de mensajes. Este programa es el PRODUCER (el que publica)
-productor = Producer({"bootstrap.servers": "localhost:9092"})
+productor = Producer({
+    "bootstrap.servers": "localhost:9092",
+    "message.timeout.ms": 10000,    # si Kafka no confirma en 10 s, se da por fallido (y lo reintentamos)
+})
 TOPIC = "entrenos"
 
 # Solo nos interesan los entrenos NUEVOS (inserciones), no los cambios ni los borrados
@@ -18,9 +21,14 @@ filtro = [{"$match": {"operationType": "insert"}}]
 
 
 # 2. CONFIRMACIÓN DE KAFKA
+fallo = False   # se pone a True si Kafka no confirma un mensaje
+
+
 def confirmado(error, mensaje):
     """Kafka llama a esta función cuando confirma (o no) que ha guardado el mensaje."""
+    global fallo
     if error:
+        fallo = True
         print(f"   ❌ Kafka no lo ha guardado: {error}")
     else:
         print(f"   ✅ Publicado en '{mensaje.topic()}' · partición {mensaje.partition()} · offset {mensaje.offset()}")
@@ -54,6 +62,14 @@ try:
                         callback=confirmado,
                     )
                     productor.flush()                      # espera a que Kafka confirme que lo tiene
+
+                    if fallo:
+                        # Kafka no lo tiene: NO avanzamos el punto guardado. Volvemos a empezar desde
+                        # el último entreno confirmado, así este se reintenta y no se pierde
+                        print("   Kafka no responde. Reintentando en 5 segundos...")
+                        fallo = False
+                        time.sleep(5)
+                        break
 
                     token = stream.resume_token            # por dónde vamos, por si hay que reconectar
                     estado.update_one({"_id": "change_stream"},  # y lo apuntamos en MongoDB
