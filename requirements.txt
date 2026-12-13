@@ -1,4 +1,5 @@
 pymongo
 flask
+confluent-kafka
 # Optional: only to generate the QR code for the demo
 # qrcode[pil]
